@@ -1,0 +1,67 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { SHAPES, buildShape } from '../src/shapes.js';
+import { SoftBody } from '../src/physics.js';
+
+const run = (body, seconds, each) => {
+  for (let i = 0; i < seconds * 600; i++) { each?.(i / 600); body.step(); }
+};
+const top = (b) => b.x.reduce((m, v, i) => (i % 3 === 1 ? Math.max(m, v) : m), -Infinity);
+
+for (const name of Object.keys(SHAPES)) {
+  test(`${name}: mesh is closed and faces outward, skin reproduces the rest shape`, () => {
+    const { surface: { position: p, index }, lattice, skin } = buildShape(name);
+    const edges = new Set();
+    let vol = 0;
+    for (let i = 0; i < index.length; i += 3) {
+      const [a, b, c] = index.subarray(i, i + 3);
+      for (const [u, v] of [[a, b], [b, c], [c, a]]) edges.add(`${u},${v}`);
+      const [A, B, C] = [a, b, c].map((k) => p.subarray(k * 3, k * 3 + 3));
+      vol += (A[0] * (B[1] * C[2] - B[2] * C[1]) - A[1] * (B[0] * C[2] - B[2] * C[0]) + A[2] * (B[0] * C[1] - B[1] * C[0])) / 6;
+    }
+    for (const e of edges) { const [u, v] = e.split(','); assert(edges.has(`${v},${u}`), 'open edge'); }
+    const bodyVol = new SoftBody(lattice).volume();
+    assert(vol > 0 && Math.abs(bodyVol / vol - 1) < 0.12, `volumes ${vol} vs ${bodyVol}`);
+    let worst = 0;
+    for (let v = 0; v < p.length / 3; v++) for (let k = 0; k < 3; k++) {
+      let s = 0;
+      for (let j = skin.start[v]; j < skin.start[v + 1]; j++) s += skin.weights[j] * lattice.position[skin.ids[j] * 3 + k];
+      worst = Math.max(worst, Math.abs(s - p[v * 3 + k]));
+    }
+    assert(worst < 0.01, `skin error ${worst}`);
+  });
+
+  test(`${name}: survives a drop and a squash, then recovers`, () => {
+    const body = new SoftBody(buildShape(name).lattice);
+    const rest = body.volume(), height = top(body);
+    body.reset(2);
+    run(body, 2.5);
+    assert(Math.abs(body.volume() / rest - 1) < 0.08, `volume after drop ${body.volume() / rest}`);
+    run(body, 0.6, (t) => { body.plate = height * (1 - 0.5 * Math.min(1, t / 0.4)); });
+    assert(top(body) <= height * 0.501);
+    run(body, 0.5, (t) => { body.plate = height * (0.5 + 1.5 * t); });
+    body.plate = Infinity;
+    run(body, 15);
+    assert(Math.abs(top(body) / height - 1) < 0.15, `height ${top(body) / height}`);
+    assert(Math.abs(body.volume() / rest - 1) < 0.08);
+  });
+}
+
+test('hard poke and throw stay finite; jelly comes to rest and sleeps', () => {
+  const body = new SoftBody(buildShape('blob').lattice);
+  const p = body.startGrab(0, 1.6, 0);
+  run(body, 0.5, (t) => { body.grab.target = [p[0] + 3 * Math.sin(t * 20), p[1] + 2 * Math.sin(t * 13), p[2]]; });
+  body.grab = null;
+  body.viscosity = 0.6;
+  run(body, 15);
+  assert(body.x.every(Number.isFinite));
+  assert(Math.abs(body.volume() / new SoftBody(buildShape('blob').lattice).volume() - 1) < 0.08);
+  assert(body.asleep, `still moving: ${Math.max(...body.v.map(Math.abs))}`);
+});
+
+test('firmer jelly sags less; thicker jelly settles sooner', () => {
+  const sag = (stiffness) => { const b = new SoftBody(buildShape('cube').lattice); b.stiffness = stiffness; b.viscosity = 0.8; run(b, 2); return top(b); };
+  assert(sag(600) > sag(80));
+  const energy = (viscosity) => { const b = new SoftBody(buildShape('cube').lattice); b.viscosity = viscosity; b.reset(1); let sum = 0; run(b, 3, () => { for (const v of b.v) sum += v * v; }); return sum; };
+  assert(energy(0.1) > energy(0.9));
+});

@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>Poke the Jelly</title>
+  <meta name="description" content="A soft, see-through jelly you can poke, stretch, squash and drop. Real soft-body physics in your browser." />
+  <meta property="og:title" content="Poke the Jelly" />
+  <meta property="og:description" content="A soft, see-through jelly you can poke, stretch, squash and drop." />
+  <meta property="og:image" content="https://quentin-drucker.github.io/poke-the-jelly/preview.jpg" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta property="og:type" content="website" />
+  <meta name="theme-color" content="#cfc9cc" />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M4 26c-2-9 3-19 12-19s14 10 12 19c-.4 2-23.600 2-24 0z' fill='%23f0284a'/%3E%3Cpath d='M9 15c1-3 3-4 5-4' stroke='%23fff' stroke-width='2.500' stroke-linecap='round' fill='none'/%3E%3C/svg%3E" />
+</head>
+<body>
+  <canvas id="stage" aria-label="A 3D jelly on a table. Press it to poke, drag it to stretch, drag the background to look around."></canvas>
+
+  <header>
+    <h1>Poke the Jelly</h1>
+    <p id="hint" role="status">Press to poke, drag to stretch.</p>
+  </header>
+
+  <nav aria-label="View">
+    <button type="button" id="sound" aria-pressed="true">Sound</button>
+    <button type="button" id="photo">Save photo</button>
+    <button type="button" id="share">Copy link</button>
+    <button type="button" id="hide" title="Press H to bring the controls back">Hide controls</button>
+    <a href="https://github.com/quentin-drucker/poke-the-jelly">Source</a>
+  </nav>
+
+  <form id="panel" aria-label="Jelly recipe" autocomplete="off">
+    <button type="button" id="grip" aria-expanded="false" aria-controls="recipe">Change the jelly</button>
+    <div id="recipe">
+      <fieldset id="flavors"><legend>Flavor</legend></fieldset>
+      <fieldset id="shapes"><legend>Shape</legend></fieldset>
+      <div id="sliders"></div>
+      <fieldset id="settings"><legend>Setting</legend></fieldset>
+      <div class="row">
+        <button type="button" id="surprise">Surprise me</button>
+        <button type="button" id="defaults">Start over</button>
+      </div>
+    </div>
+  </form>
+
+  <div id="tests" role="group" aria-label="Physics tests">
+    <button type="button" data-test="drop">Drop</button>
+    <button type="button" data-test="squash">Squash</button>
+    <button type="button" data-test="shake">Shake</button>
+    <button type="button" data-test="twist">Twist</button>
+    <button type="button" id="slow" aria-pressed="false">Slow motion</button>
+  </div>
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>
