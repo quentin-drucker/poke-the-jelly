@@ -22,7 +22,8 @@ export class SoftBody {
     this.accel = [0, 0, 0]; // extra uniform acceleration (table shake)
     this.twist = 0;
     this.grab = null; // { w, sumSq, target: [x, y, z] }
-    this.impact = 0; // strongest floor hit since last read
+    this.impact = 0; // speed of the last landing, until the app reads it
+    this.airTime = 0;
     this.quiet = 0;
     this.grounded = false;
 
@@ -143,7 +144,14 @@ export class SoftBody {
       if (a > fastest) fastest = a;
     }
     this.dampEdges(h);
+    const before = this.center[1];
     this.updateCenter();
+    // Only the whole jelly coming down counts. A wobble re-touches the table many times a second.
+    if (this.grounded) {
+      const fall = (before - this.center[1]) / h;
+      if (this.airTime > 0.12 && fall > 1.2) this.impact = fall;
+      this.airTime = 0;
+    } else this.airTime += h;
     if (!Number.isFinite(this.center[0])) this.reset(0.4);
     this.quiet = fastest < 0.02 && !this.grab && this.plate === Infinity ? this.quiet + 1 : 0;
   }
@@ -212,8 +220,6 @@ export class SoftBody {
       let depth = -x[j + 1];
       if (depth > 0) {
         this.grounded = true;
-        const speed = (prev[j + 1] - x[j + 1]) / h;
-        if (speed > this.impact) this.impact = speed;
         x[j + 1] = 0;
       } else if (x[j + 1] > this.plate) {
         depth = x[j + 1] - this.plate;

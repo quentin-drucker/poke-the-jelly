@@ -11,22 +11,18 @@ export const audio = {
     }
     if (ctx.state === 'suspended') ctx.resume();
   },
-  /** A gel "bloop": pitch glides from one frequency to another with a watery wobble. */
+  /** A gel "bloop": pitch glides once from one frequency to another. Slightly different every time. */
   bloop(from, to, length, volume) {
     if (!ctx || !this.on || ctx.state !== 'running') return;
     const t = ctx.currentTime, osc = ctx.createOscillator(), gain = ctx.createGain();
-    const lfo = ctx.createOscillator(), depth = ctx.createGain();
+    osc.detune.value = Math.random() * 160 - 80;
     osc.frequency.setValueAtTime(from, t);
     osc.frequency.exponentialRampToValueAtTime(to, t + length);
-    lfo.frequency.value = 13;
-    depth.gain.setValueAtTime(from * 0.12, t);
-    depth.gain.exponentialRampToValueAtTime(0.5, t + length);
-    lfo.connect(depth).connect(osc.frequency);
     gain.gain.setValueAtTime(0.0001, t);
     gain.gain.exponentialRampToValueAtTime(volume, t + 0.012);
     gain.gain.exponentialRampToValueAtTime(0.0001, t + length);
     osc.connect(gain).connect(out);
-    osc.start(t); lfo.start(t); osc.stop(t + length); lfo.stop(t + length);
+    osc.start(t); osc.stop(t + length);
   },
   /** Wet slap: a short burst of filtered noise. */
   slap(volume) {

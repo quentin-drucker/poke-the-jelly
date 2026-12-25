@@ -65,3 +65,22 @@ test('firmer jelly sags less; thicker jelly settles sooner', () => {
   const energy = (viscosity) => { const b = new SoftBody(buildShape('cube').lattice); b.viscosity = viscosity; b.reset(1); let sum = 0; run(b, 3, () => { for (const v of b.v) sum += v * v; }); return sum; };
   assert(energy(0.1) > energy(0.9));
 });
+
+test('a drop lands once per bounce; wobbling does not count as landing', () => {
+  const landings = (body, seconds, each) => {
+    const hits = [];
+    run(body, seconds, (t) => { each?.(t); if (body.impact) hits.push(body.impact); body.impact = 0; });
+    return hits;
+  };
+  for (const name of Object.keys(SHAPES)) {
+    const body = new SoftBody(buildShape(name).lattice);
+    body.reset(1.5);
+    const hits = landings(body, 5);
+    assert(hits.length >= 1 && hits.length <= 4, `${name}: ${hits.length} landings`);
+    assert(hits.every((v, i) => !i || v < hits[i - 1]), `${name}: bounces should weaken: ${hits}`);
+    body.startGrab(0, top(body), 0);
+    body.grab.target[1] -= 0.4;
+    // A firm poke can make it hop, so allow a real landing or two, never a stream of them.
+    assert(landings(body, 3, (t) => { if (t > 0.4) body.grab = null; }).length <= 2, `${name}: poke`);
+  }
+});

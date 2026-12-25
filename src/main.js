@@ -137,7 +137,7 @@ function endGrab() {
   grabbing = null;
   body.grab = null;
   const pitch = 130 + 170 * recipe.firmness;
-  audio.bloop(pitch * (1 + strength), pitch * 0.55, 0.28 + 0.35 * strength * (1 - recipe.viscosity * 0.6), 0.2 + 0.18 * strength);
+  audio.bloop(pitch * (1 + strength), pitch * 0.55, 0.28 + 0.35 * strength * (1 - recipe.viscosity * 0.6), 0.07 + 0.3 * strength);
 }
 
 // Runs before OrbitControls sees the event, so a grab never turns the camera.
@@ -325,13 +325,10 @@ function frame(now) {
     if (grabbing) moveGrab(dt);
     owed += dt;
     for (; owed >= SUBSTEP; owed -= SUBSTEP) body.step();
-    if (body.impact > 1.6 && body.center[1] > shape.height * 0.3) {
-      if (now - lastHit > 160) {
-        lastHit = now;
-        const hard = Math.min(body.impact / 9, 1);
-        audio.slap(0.5 * hard);
-        audio.bloop(150 + 60 * recipe.firmness, 70, 0.2 + 0.2 * hard, 0.28 * hard);
-      }
+    if (body.impact && !grabbing) {
+      const hard = Math.min(body.impact / 7, 1) ** 1.5; // each smaller bounce is clearly quieter
+      audio.slap(0.6 * hard);
+      audio.bloop(150 + 60 * recipe.firmness, 70, 0.2 + 0.2 * hard, 0.3 * hard);
     }
     body.impact = 0;
     skin();
@@ -345,6 +342,5 @@ function frame(now) {
   slowFrames = real > 0.021 && real < 0.2 ? slowFrames + 1 : Math.max(0, slowFrames - 0.5);
   if (slowFrames > 30 && ratio > 0.6) { ratio = Math.max(0.6, ratio * 0.82); slowFrames = 0; layout(); }
 }
-let lastHit = 0;
 requestAnimationFrame(frame);
 if (import.meta.env.DEV) window.jelly = { get body() { return body; }, view, controls, get ratio() { return ratio; }, startTest };
