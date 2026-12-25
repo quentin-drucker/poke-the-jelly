@@ -10,7 +10,9 @@ A soft, see-through jelly you can poke, stretch, squash and drop, right in your 
 
 - **Press** the jelly to dent it. **Drag** it to stretch it, then let go.
 - **Drag the background** to look around, and scroll or pinch to zoom.
-- Run a physics test: **Drop**, **Squash**, **Shake** or **Twist**. Slow motion makes them better.
+- Run a physics test: **Drop**, **Squash**, **Shake**, **Twist** or **Spin**. Slow motion makes them better.
+- **Press** it under a slow steel ram until it oozes past the rim, then watch it spring back.
+- Tap **Inflate** a few times to pump it up. Stop, and the air rushes out.
 - Change the flavor, shape, firmness, viscosity, clarity, gravity and setting. **Copy link** shares that exact jelly.
 - Keyboard: `Space` pokes from above, `H` hides the controls.
 

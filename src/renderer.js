@@ -46,7 +46,7 @@ export class JellyRenderer {
       tLightDepth: { value: this.lightDepth.texture }, tBack: { value: this.back.texture }, tMirror: { value: this.mirror.texture },
       tScene: { value: this.scene.texture }, tBright: { value: this.bright.texture },
       uKeyDir: v3(), uKeyColor: v3(), uAmbient: v3(), uAbsorb: v3(), uGel: v3(),
-      uGloss: { value: 1 }, uTableR: { value: 9 }, uScatter: { value: 0.3 }, uCamDist: { value: 1 }, uShadow: { value: 0 },
+      uGloss: { value: 1 }, uTableR: { value: 9 }, uPress: { value: new THREE.Vector3(0, 100, 0) }, uScatter: { value: 0.3 }, uCamDist: { value: 1 }, uShadow: { value: 0 },
       uExposure: { value: 1 }, uSeed: { value: 0 }, uRadius: { value: 0.05 }, uOpacity: { value: 0 }, uEnv: { value: 0 },
       uFace: { value: new THREE.Matrix3() }, uLightView: { value: new THREE.Matrix4() },
       uViewProj: { value: new THREE.Matrix4() }, uInvViewProj: { value: new THREE.Matrix4() },
@@ -68,6 +68,7 @@ export class JellyRenderer {
       mirror: mat(S.mirrorVert, S.mirrorFrag, { side: THREE.BackSide }),
       jelly: mat(S.jellyVert, S.jellyFrag),
       table: mat(S.tableVert, S.tableFrag),
+      steel: mat(S.plateVert, S.steelFrag),
       plate: mat(S.plateVert, S.plateFrag, { transparent: true, depthWrite: false, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor }),
     };
 
@@ -82,6 +83,8 @@ export class JellyRenderer {
     this.quad = add(new THREE.PlaneGeometry(2, 2));
     this.jelly = add(new THREE.BufferGeometry());
     this.table = add(new THREE.CircleGeometry(11, 64));
+    // Profile of the press from the middle of its face, around the rim and up the piston.
+    this.press = add(new THREE.LatheGeometry([[0, 0], [1.45, 0], [1.45, 0], [1.5, 0.05], [1.5, 0.05], [1.5, 0.33], [1.5, 0.33], [1.45, 0.38], [1.45, 0.38], [0.72, 0.38], [0.72, 0.38], [0.6, 0.53], [0.6, 0.53], [0.4, 0.53], [0.4, 0.53], [0.4, 9]].map(([x, y]) => new THREE.Vector2(x, y)), 128));
     this.plate = add(new THREE.CylinderGeometry(1.75, 1.75, 0.09, 96));
   }
 
@@ -199,9 +202,11 @@ export class JellyRenderer {
     // The multisampled target resolves after every render call, so the set is drawn in one.
     gl.setRenderTarget(this.scene);
     gl.clear();
-    const parts = [[this.quad, m.backdrop], [this.table, m.table], [this.jelly, m.jelly], [this.plate, m.plate]];
+    const parts = [[this.quad, m.backdrop], [this.table, m.table], [this.jelly, m.jelly], [this.press, m.steel], [this.plate, m.plate]];
     parts.forEach(([mesh, material], i) => { mesh.material = material; mesh.renderOrder = i; mesh.visible = true; });
     this.plate.visible = u.uOpacity.value > 0.001;
+    this.press.visible = u.uPress.value.y < 50;
+    this.press.position.copy(u.uPress.value);
     gl.render(this.stage, camera);
     parts.forEach(([mesh]) => { mesh.visible = false; });
 

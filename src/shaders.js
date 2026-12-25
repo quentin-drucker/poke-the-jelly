@@ -178,8 +178,20 @@ uniform samplerCube tEnv, tBokeh;
 uniform sampler2D tSurface, tLight, tContact;
 uniform vec3 uKeyDir, uKeyColor, uAmbient, uAbsorb, uGel;
 uniform float uGloss, uTableR;
+uniform vec3 uPress; // center of the press face
 #define LIGHT_SIZE 5.0
 const vec2 TAPS[8] = vec2[8](vec2(.35, .1), vec2(-.2, .45), vec2(-.55, -.2), vec2(.15, -.6), vec2(.8, -.35), vec2(.55, .75), vec2(-.75, .55), vec2(-.5, -.8));
+// The steel press is a disc at height uPress. It shades the scene and shows up in rays that go up.
+#define PRESS_R 1.5
+float pressShade(vec3 p) {
+  vec2 q = p.xz + uKeyDir.xz * (max(uPress.y - p.y, 0.) / uKeyDir.y) - uPress.xz;
+  return uPress.y > 50. ? 1. : smoothstep(PRESS_R - .2, PRESS_R + .25, length(q));
+}
+vec3 seePress(vec3 o, vec3 d, vec3 c) {
+  if (uPress.y > 50. || d.y < .002) return c;
+  vec2 q = o.xz + d.xz * (max(uPress.y - o.y, 0.) / d.y) - uPress.xz;
+  return mix(uAmbient * .22, c, smoothstep(PRESS_R - .04, PRESS_R + .04, length(q)));
+}
 vec4 lightAt(vec2 p, float blur) {
   vec2 uv = p / LIGHT_SIZE * .5 + .5;
   if (any(greaterThan(abs(uv - .5), vec2(.49)))) return vec4(0);
@@ -198,14 +210,15 @@ vec3 tableDiffuse(vec2 p, float lod) {
   vec3 a = textureLod(tSurface, p / 8. + .5, lod).rgb; a *= a;
   vec4 l = lightAt(p, .0045);
   float occ = contactAt(p);
-  vec3 key = uKeyColor * uKeyDir.y * (1. - l.a + l.rgb);
+  vec3 key = uKeyColor * uKeyDir.y * (1. - l.a + l.rgb) * pressShade(vec3(p.x, 0., p.y));
+  if (uPress.y < 50.) occ = max(occ, smoothstep(PRESS_R + .7, PRESS_R - .8, length(p - uPress.xz)) * smoothstep(2.6, .2, uPress.y));
   // Light that bounces inside the jelly tints the table around it.
   vec3 amb = uAmbient * mix(vec3(1.), uGel * .5, occ * .8);
   return a * (key + amb);
 }
 float tableMask(vec2 p) { return 1. - smoothstep(uTableR * .9, uTableR * 1.1, length(p)); }
 vec3 worldRay(vec3 o, vec3 d, float lod) {
-  vec3 e = textureLod(tEnv, d, lod).rgb;
+  vec3 e = seePress(o, d, textureLod(tEnv, d, lod).rgb);
   if (d.y < -.002) {
     vec2 p = o.xz + d.xz * (max(o.y, 0.) / -d.y);
     float m = tableMask(p);
@@ -343,7 +356,8 @@ void main() {
   if (wet > 0.) behind = mix(behind, tableDiffuse(e.xz + t.xz * (e.y / max(-t.y, .15)), 1.5), wet);
 
   // 3. Light scattered toward the eye along the way through.
-  vec3 sigma = uAbsorb + uScatter, scattered = vec3(0);
+  vec3 scattered = vec3(0);
+  float shade = pressShade(vP);
   float jitter = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(.06711056, .00583715))));
   for (int i = 0; i < 8; i++) {
     // Samples crowd toward the eye, where a milky gel is brightest.
@@ -351,7 +365,7 @@ void main() {
     vec3 p = vP + t * x, lp = (uLightView * vec4(p, 1.)).xyz;
     vec2 ld = textureLod(tLightDepth, lp.xy / 2.6 * .5 + .5, 0.).rg;
     float inside = ld.y > .5 ? max(lp.z - ld.x, 0.) : 0.;
-    vec3 li = uKeyColor * exp(-(uAbsorb + uScatter * .35) * inside) * .62 + uAmbient * exp(-uAbsorb * .45) * .85;
+    vec3 li = uKeyColor * shade * exp(-(uAbsorb + uScatter * .35) * inside) * .62 + uAmbient * exp(-uAbsorb * .45) * .85;
     scattered += li * exp(-(uAbsorb + uScatter * .5) * x) * ds;
   }
   // Skylight comes from above, so the underside of a milky gel is darker.
@@ -362,7 +376,7 @@ void main() {
   // 4. The wet surface.
   vec3 r = reflect(-v, n);
   color = mix(color, worldRay(vP, r, .6), fres);
-  color += uKeyColor * min(ggx(n, normalize(uKeyDir + v), .22) * .02, 3.) * max(dot(n, uKeyDir), 0.);
+  color += uKeyColor * shade * min(ggx(n, normalize(uKeyDir + v), .22) * .02, 3.) * max(dot(n, uKeyDir), 0.);
   gl_FragColor = vec4(color, 1.);
 }`;
 
@@ -391,7 +405,7 @@ void main() {
   float lod = .5 * log2(max(dot(dFdx(g), dFdx(g)), dot(dFdy(g), dFdy(g)))) - .35;
   vec3 c = tableDiffuse(vP.xz, max(lod, 0.) + min(away * .75, 5.)); // lens blur grows with distance
   float f = .035 + .75 * pow(1. - max(v.y, 0.), 5.);
-  vec3 r = textureLod(tBokeh, reflect(-v, vec3(0, 1, 0)), 0.).rgb;
+  vec3 d = reflect(-v, vec3(0, 1, 0)), r = seePress(vP, d, textureLod(tBokeh, d, 0.).rgb);
   vec2 uv = gl_FragCoord.xy / uResolution;
   vec4 m = vec4(0);
   for (int i = 0; i < 8; i++) m += textureLod(tMirror, uv + TAPS[i] * .006, 1.8) / 8.;
@@ -413,6 +427,31 @@ void main() {
   float edge = smoothstep(.5, .1, abs(n.y));
   vec3 c = textureLod(tEnv, reflect(-v, n), 1.).rgb * f + vec3(.35, .62, .56) * edge * .55;
   gl_FragColor = vec4(c, clamp(f * .6 + edge * .55 + .03, 0., 1.)) * uOpacity;
+}`;
+
+export const steelFrag = /* glsl */ `
+precision highp float;
+varying vec3 vP, vN;
+uniform samplerCube tEnv, tBokeh;
+uniform vec3 uKeyDir, uKeyColor, uAmbient;
+uniform vec3 uPress;
+${noise}
+void main() {
+  vec3 v = normalize(cameraPosition - vP), n = normalize(vN);
+  // Machined grooves run around the head, so highlights smear up and down.
+  vec3 p = vP - uPress;
+  float y = p.y, groove = vnoise(vec2(y * 260., 1.)) - .5;
+  n = normalize(n + vec3(0, 1, 0) * groove * .10 * (1. - abs(n.y)));
+  vec3 r = reflect(-v, n);
+  vec3 c = mix(textureLod(tBokeh, r, 0.).rgb, textureLod(tEnv, r, 3.).rgb, .4) + uAmbient * .12;
+  c *= vec3(.60, .62, .65) * (.92 + .16 * vnoise(vP.xz * 3. + y * 4.));
+  float h = max(dot(n, normalize(uKeyDir + v)), 0.);
+  c += uKeyColor * (pow(h, 60.) * .5 + max(dot(n, uKeyDir), 0.) * .05);
+  // Hazard band around the rim.
+  float band = step(.11, y) * step(y, .27) * step(1.4, length(p.xz));
+  float stripe = smoothstep(-.06, .06, sin(atan(p.z, p.x) * 16. + y * 15.));
+  c = mix(c, mix(vec3(.02), vec3(.85, .50, .03), stripe) * (uAmbient * .5 + uKeyColor * max(dot(n, uKeyDir), 0.) * .5 + .05) + c * .12, band);
+  gl_FragColor = vec4(c, 1.);
 }`;
 
 // ---------------------------------------------------------------- lens

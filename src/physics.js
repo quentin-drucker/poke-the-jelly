@@ -18,9 +18,13 @@ export class SoftBody {
     this.gravity = 9.8;
     this.friction = 0.9;
     this.plate = Infinity; // height of a pressing plate
+    this.plateRadius = Infinity; // a round ram lets jelly ooze past its rim
+    this.plateAt = [0, 0];
     this.bounds = 2.3;
     this.accel = [0, 0, 0]; // extra uniform acceleration (table shake)
-    this.twist = 0;
+    this.twist = 0; // turning acceleration that grows with height
+    this.spin = 0; // turning acceleration of the whole jelly
+    this.scale = 1; // inflation: multiplies every resting length
     this.grab = null; // { w, sumSq, target: [x, y, z] }
     this.impact = 0; // speed of the last landing, until the app reads it
     this.airTime = 0;
@@ -122,10 +126,12 @@ export class SoftBody {
     const drag = Math.exp(-(this.grounded ? 0.9 : 0.1) * h);
     const cx = this.center[0], cz = this.center[2];
     // Gentle homing so a rolling jelly drifts back to the middle of the table.
-    const homeX = this.grab ? 0 : -0.5 * cx, homeZ = this.grab ? 0 : -0.5 * cz;
+    // Under the ram the pull is strong, or the slippery jelly would squirt out to one side.
+    const pressed = this.plateRadius < Infinity, pull = pressed ? 150 : this.grab ? 0 : 0.5;
+    const homeX = pull * ((pressed ? this.plateAt[0] : 0) - cx), homeZ = pull * ((pressed ? this.plateAt[1] : 0) - cz);
     for (let i = 0; i < n; i++) {
       const j = i * 3;
-      const tw = this.twist * x[j + 1];
+      const tw = this.twist * x[j + 1] + this.spin;
       v[j] = (v[j] + h * (this.accel[0] + homeX - tw * (x[j + 2] - cz))) * drag;
       v[j + 1] = (v[j + 1] + h * (this.accel[1] - this.gravity)) * drag;
       v[j + 2] = (v[j + 2] + h * (this.accel[2] + homeZ + tw * (x[j] - cx))) * drag;
@@ -159,10 +165,11 @@ export class SoftBody {
   solveElastic(h) {
     const { x, tets, q, vol, invMass } = this;
     const mu = this.stiffness, lambda = mu * 14, ih2 = 1 / (h * h), gamma = 1 + mu / lambda;
+    const g = 1 / this.scale, size = this.scale ** 3;
     for (let t = 0, m = 0, e = 0; e < vol.length; t += 4, m += 9, e++) {
       const a = tets[t] * 3, b = tets[t + 1] * 3, c = tets[t + 2] * 3, d = tets[t + 3] * 3;
       const wa = invMass[tets[t]], wb = invMass[tets[t + 1]], wc = invMass[tets[t + 2]], wd = invMass[tets[t + 3]];
-      const q0 = q[m], q1 = q[m + 1], q2 = q[m + 2], q3 = q[m + 3], q4 = q[m + 4], q5 = q[m + 5], q6 = q[m + 6], q7 = q[m + 7], q8 = q[m + 8];
+      const q0 = q[m] * g, q1 = q[m + 1] * g, q2 = q[m + 2] * g, q3 = q[m + 3] * g, q4 = q[m + 4] * g, q5 = q[m + 5] * g, q6 = q[m + 6] * g, q7 = q[m + 7] * g, q8 = q[m + 8] * g;
       for (let pass = 0; pass < 2; pass++) {
         const x0 = x[a], y0 = x[a + 1], z0 = x[a + 2];
         const px = x[b] - x0, py = x[b + 1] - y0, pz = x[b + 2] - z0;
@@ -192,7 +199,7 @@ export class SoftBody {
         const gax = -gbx - gcx - gdx, gay = -gby - gcy - gdy, gaz = -gbz - gcz - gdz;
         const sum = wa * (gax * gax + gay * gay + gaz * gaz) + wb * (gbx * gbx + gby * gby + gbz * gbz)
           + wc * (gcx * gcx + gcy * gcy + gcz * gcz) + wd * (gdx * gdx + gdy * gdy + gdz * gdz);
-        const s = -C / (sum + ih2 / (k * vol[e]));
+        const s = -C / (sum + ih2 / (k * vol[e] * size));
         x[a] += gax * s * wa; x[a + 1] += gay * s * wa; x[a + 2] += gaz * s * wa;
         x[b] += gbx * s * wb; x[b + 1] += gby * s * wb; x[b + 2] += gbz * s * wb;
         x[c] += gcx * s * wc; x[c + 1] += gcy * s * wc; x[c + 2] += gcz * s * wc;
@@ -222,8 +229,12 @@ export class SoftBody {
         this.grounded = true;
         x[j + 1] = 0;
       } else if (x[j + 1] > this.plate) {
-        depth = x[j + 1] - this.plate;
-        x[j + 1] = this.plate;
+        const px = x[j] - this.plateAt[0], pz = x[j + 2] - this.plateAt[1], out = Math.hypot(px, pz);
+        const over = x[j + 1] - this.plate, rim = this.plateRadius - out;
+        if (rim > 0 && rim < over) { // beside the ram: slide out along its wall
+          const s = this.plateRadius / (out || 1);
+          x[j] = this.plateAt[0] + px * s; x[j + 2] = this.plateAt[1] + pz * s;
+        } else if (rim > 0) { depth = over; x[j + 1] = this.plate; }
       } else depth = 0;
       if (depth > 0) {
         const dx = x[j] - prev[j], dz = x[j + 2] - prev[j + 2], len = Math.hypot(dx, dz);

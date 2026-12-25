@@ -29,7 +29,7 @@ controls.target.set(0, 0.72, 0);
 const TILT = { heart: 0.86, ring: 1.12 };
 const orbit = new Spherical(7.65, TILT[recipe.shape] ?? 1.38, 0.12), offset = new Vector3();
 camera.position.setFromSpherical(orbit).add(controls.target);
-let tilting = false;
+let tilting = false, tiltTo = null;
 controls.addEventListener('start', () => { tilting = false; });
 canvas.addEventListener('wheel', () => { tilting = false; }, { passive: true });
 controls.addEventListener('change', () => { dirty = true; });
@@ -42,6 +42,7 @@ function setShape(name) {
   raw = new Float32Array(mesh.normal.length);
   grabbing = null;
   test = null;
+  puff = 0;
   applyPhysics();
   if (calm) return;
   body.reset(1.1);
@@ -153,7 +154,7 @@ addEventListener('pointerdown', (e) => {
     return;
   }
   canvas.setPointerCapture(e.pointerId);
-  if (test?.name === 'squash') endTest();
+  if (test?.name === 'squash' || test?.name === 'press') endTest();
   beginGrab(hit, e.pointerId);
   document.body.classList.add('grabbing');
   if (!touched) { touched = true; say('Drag the background to look around.', 5); }
@@ -202,6 +203,7 @@ function moveGrab(dt) {
 
 // ------------------------------------------------------------------ physics tests
 let test = null;
+let puff = 0, deflateAt = 0; // extra size from pumping, and seconds until the air escapes
 const top = () => { let m = 0; for (let i = 1; i < body.x.length; i += 3) if (body.x[i] > m) m = body.x[i]; return m; };
 const ease = (t) => t * t * (3 - 2 * t);
 const TESTS = {
@@ -209,11 +211,12 @@ const TESTS = {
     length: 0,
     start() {
       const spin = [Math.random() - 0.5, 0, Math.random() - 0.5].map((v) => v * 2.4);
+      body.reset(1.4); // also stands a toppled bear back up
+      body.updateCenter();
       const [cx, cy, cz] = body.center, { x, v } = body;
       for (let i = 0; i < x.length; i += 3) {
         const rx = x[i] - cx, ry = x[i + 1] - cy, rz = x[i + 2] - cz;
         v[i] = -spin[2] * ry; v[i + 1] = spin[2] * rx - spin[0] * rz; v[i + 2] = spin[0] * ry;
-        x[i] -= cx; x[i + 2] -= cz; x[i + 1] += Math.max(0, 2.1 - cy);
       }
       audio.bloop(180, 420, 0.22, 0.12);
     },
@@ -229,6 +232,47 @@ const TESTS = {
       view.u.uOpacity.value = Math.min(1, t * 6, (1.5 - t) * 5);
     },
     end() { body.plate = Infinity; view.u.uOpacity.value = 0; dirty = true; },
+  },
+  press: {
+    length: 5.4,
+    start() {
+      this.from = top() + 0.5;
+      this.to = Math.max(shape.height * 0.17, 0.2);
+      body.friction = 0; // oiled plates let the jelly flow outward
+      body.plateRadius = 1.5;
+      body.plateAt = [body.center[0], body.center[2]];
+      tiltTo = 1.45; tilting = true;
+      audio.motor(3.9);
+    },
+    step(t) {
+      // Quick approach, slow relentless squeeze, a pause to admire it, then a fast release.
+      const touch = this.from - 0.42;
+      if (t < 0.6) body.plate = this.from + (touch - this.from) * ease(t / 0.6);
+      else if (t < 3.8) body.plate = this.to + (touch - this.to) * (1 - (t - 0.6) / 3.2) ** 1.5;
+      else if (t < 4.5) body.plate = this.to;
+      else {
+        if (body.friction === 0) { body.friction = 0.9; audio.hush(); audio.air(900, 260, 0.6, 0.12); audio.bloop(80, 300, 0.4, 0.3); }
+        body.plate = this.to + 4.2 * ((t - 4.5) / 0.9) ** 1.6;
+      }
+      view.u.uPress.value.set(body.plateAt[0], body.plate, body.plateAt[1]);
+    },
+    end() { body.plate = body.plateRadius = Infinity; view.u.uPress.value.y = 100; body.friction = 0.9; audio.hush(); tiltTo = null; tilting = true; dirty = true; },
+  },
+  inflate: {
+    length: 0,
+    start() {
+      puff = Math.min(puff + 0.13, 0.52); // four or five pumps fill it
+      deflateAt = 2.4;
+      const f = 300 + 900 * puff;
+      audio.air(f, f * 1.9, 0.3, 0.16);
+      audio.bloop(110 + 160 * puff, 190 + 330 * puff, 0.24, 0.16);
+    },
+  },
+  spin: {
+    length: 1.15,
+    start() { body.friction = 0; audio.air(180, 900, 1.5, 0.12); },
+    step() { body.spin = 36; },
+    end() { body.spin = 0; body.friction = 0.9; },
   },
   shake: {
     length: 1.3,
@@ -254,7 +298,7 @@ document.querySelectorAll('[data-test]').forEach((b) => { b.onclick = () => star
 let slow = false;
 const toggle = (id, set) => { $(id).onclick = () => $(id).setAttribute('aria-pressed', set()); };
 toggle('slow', () => (slow = !slow));
-toggle('sound', () => (audio.on = !audio.on));
+toggle('sound', () => { audio.hush(); return (audio.on = !audio.on); });
 
 $('photo').onclick = () => {
   view.render(center); // the drawing buffer is only readable right after a draw
@@ -307,7 +351,7 @@ function frame(now) {
   const dt = Math.min(real, 1 / 30) * (slow ? 0.18 : 1);
   if (tilting) {
     orbit.setFromVector3(offset.copy(camera.position).sub(controls.target));
-    const left = (TILT[recipe.shape] ?? 1.38) - orbit.phi;
+    const left = (tiltTo ?? TILT[recipe.shape] ?? 1.38) - orbit.phi;
     orbit.phi += left * (1 - Math.exp(-real * 5));
     camera.position.setFromSpherical(orbit).add(controls.target);
     if (Math.abs(left) < 0.003) tilting = false;
@@ -315,7 +359,7 @@ function frame(now) {
   controls.update();
   if (hover) { aim(hover); document.body.classList.toggle('over', !!hitJelly()); hover = null; }
 
-  const active = !body.asleep || grabbing || test;
+  const active = !body.asleep || grabbing || test || puff;
   if (active) {
     if (test) {
       const kind = TESTS[test.name];
@@ -323,6 +367,11 @@ function frame(now) {
       if (test.t >= kind.length) endTest(); else kind.step(test.t);
     }
     if (grabbing) moveGrab(dt);
+    if (puff && (deflateAt -= dt) <= 0) { audio.air(1500, 240, 0.9, 0.2 * (puff / 0.52)); puff = 0; }
+    body.scale += (1 + puff - body.scale) * (1 - Math.exp(-dt * (puff ? 14 : 5)));
+    // Step back a little so a fully pumped jelly still fits the frame.
+    camera.zoom = 1 / (1 + 0.75 * (body.scale - 1));
+    camera.updateProjectionMatrix();
     owed += dt;
     for (; owed >= SUBSTEP; owed -= SUBSTEP) body.step();
     if (body.impact && !grabbing) {

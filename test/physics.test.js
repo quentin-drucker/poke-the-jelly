@@ -84,3 +84,22 @@ test('a drop lands once per bounce; wobbling does not count as landing', () => {
     assert(landings(body, 3, (t) => { if (t > 0.4) body.grab = null; }).length <= 2, `${name}: poke`);
   }
 });
+
+for (const name of Object.keys(SHAPES)) {
+  test(`${name}: springs back whole after a full press, a fast spin and inflation`, () => {
+    const body = new SoftBody(buildShape(name).lattice), rest = body.volume(), height = top(body);
+    const whole = (what) => assert(Math.abs(body.volume() / rest - 1) < 0.05, `${what}: volume ${body.volume() / rest}`);
+    body.friction = 0; body.plateRadius = 1.5;
+    run(body, 3.2, (t) => { body.plate = height * (1 - 0.83 * Math.min(1, t / 3)); });
+    assert(Math.hypot(body.center[0], body.center[2]) < 0.35, `slipped out of the press: ${body.center}`);
+    body.plate = body.plateRadius = Infinity; body.friction = 0.9;
+    run(body, 4); whole('press');
+    body.friction = 0; body.spin = 36;
+    run(body, 1.15);
+    body.friction = 0.9; body.spin = 0;
+    run(body, 4); whole('spin');
+    run(body, 1, () => { body.scale += (1.52 - body.scale) * 0.02; });
+    assert(Math.abs(body.volume() / rest / 1.52 ** 3 - 1) < 0.08, 'inflated volume');
+    run(body, 3, () => { body.scale += (1 - body.scale) * 0.01; }); whole('deflate');
+  });
+}
