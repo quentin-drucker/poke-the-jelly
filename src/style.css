@@ -20,6 +20,11 @@ h1 { font-size: 30px; font-weight: 700; line-height: 1; letter-spacing: -.02em; 
 #hint { margin-top: 8px; font-size: 16px; transition: opacity .5s; }
 #hint.gone { opacity: 0; }
 
+#blade { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; opacity: 0; transition: opacity .35s; filter: drop-shadow(0 1px 3px rgb(0 0 0 / .55)); }
+#blade.on { opacity: 1; transition: none; }
+#blade line { stroke: #fff; stroke-width: 3; stroke-linecap: round; }
+.slicing #stage { cursor: crosshair; }
+
 nav { position: fixed; left: 20px; top: 92px; display: flex; flex-wrap: wrap; gap: 2px; padding: 4px; border-radius: 16px; }
 nav button, nav a { background: none; border: 0; padding: 8px 10px; border-radius: 10px; color: inherit; text-decoration: none; cursor: pointer; }
 nav button:hover, nav a:hover { background: var(--well); }
@@ -75,7 +80,7 @@ input[type='range']::-moz-range-thumb { width: 26px; height: 24px; border: 0; bo
 .row button { border: 0; border-radius: 12px; background: var(--well); padding: 10px; cursor: pointer; }
 .row button:hover { background: color-mix(in oklab, var(--gel) 32%, var(--well)); }
 
-#tests { position: fixed; bottom: 20px; left: calc((100vw - 312px) / 2); translate: -50%; display: flex; padding: 5px; border-radius: 20px; }
+#tests { position: fixed; bottom: 20px; left: calc((100vw - 312px) / 2); translate: -50%; display: flex; flex-wrap: wrap; justify-content: center; width: max-content; max-width: calc(100vw - 340px); padding: 5px; border-radius: 20px; }
 #tests button { border: 0; background: none; padding: 11px 17px; border-radius: 15px; cursor: pointer; font-weight: 650; white-space: nowrap; transition: transform .6s var(--spring); }
 #tests button:hover { background: var(--well); }
 #tests button:active { transform: scale(1.1, .8); transition-duration: .06s; }
@@ -96,7 +101,7 @@ input[type='range']::-moz-range-thumb { width: 26px; height: 24px; border: 0; bo
   #grip { display: block; position: sticky; top: 0; z-index: 1; width: 100%; border: 0; background: none; padding: 15px; font-weight: 650; cursor: pointer; }
   #recipe { display: none; }
   .open #recipe { display: grid; padding-bottom: 10px; }
-  #tests { width: calc(100% - 24px); display: grid; grid-template-columns: repeat(4, 1fr); left: 50%; bottom: calc(max(12px, env(safe-area-inset-bottom)) + 62px); }
+  #tests { width: calc(100% - 24px); max-width: none; display: grid; grid-template-columns: repeat(5, 1fr); left: 50%; bottom: calc(max(12px, env(safe-area-inset-bottom)) + 62px); }
   #tests button { padding: 11px 4px; font-size: 14px; }
   body:has(.open) #tests { display: none; }
 }

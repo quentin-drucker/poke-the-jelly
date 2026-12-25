@@ -71,6 +71,8 @@ export const audio = {
     for (const p of motor.parts) p.stop(t + 0.4);
     motor = null;
   },
+  /** Blade through gel. */
+  cut() { this.air(3200, 700, 0.18, 0.22); this.slap(0.3); },
   /** Wet slap: a short burst of filtered noise. */
   slap(volume) {
     if (!ctx || !this.on || ctx.state !== 'running') return;

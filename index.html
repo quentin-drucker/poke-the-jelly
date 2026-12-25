@@ -48,11 +48,14 @@
     <button type="button" data-test="squash">Squash</button>
     <button type="button" data-test="press">Press</button>
     <button type="button" data-test="inflate">Inflate</button>
+    <button type="button" id="slice" aria-pressed="false">Slice</button>
+    <button type="button" id="mend" data-test="mend" hidden>Mend</button>
     <button type="button" data-test="shake">Shake</button>
     <button type="button" data-test="twist">Twist</button>
     <button type="button" data-test="spin">Spin</button>
-    <button type="button" id="slow" aria-pressed="false">Slow motion</button>
+    <button type="button" id="slow" aria-pressed="false">Slow-mo</button>
   </div>
+  <svg id="blade" aria-hidden="true"><line /></svg>
   <script type="module" src="/src/main.js"></script>
 </body>
 </html>

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { SHAPES, buildShape } from '../src/shapes.js';
+import { SHAPES, buildShape, slice } from '../src/shapes.js';
 import { SoftBody } from '../src/physics.js';
 
 const run = (body, seconds, each) => {
@@ -101,5 +101,37 @@ for (const name of Object.keys(SHAPES)) {
     run(body, 1, () => { body.scale += (1.52 - body.scale) * 0.02; });
     assert(Math.abs(body.volume() / rest / 1.52 ** 3 - 1) < 0.08, 'inflated volume');
     run(body, 3, () => { body.scale += (1 - body.scale) * 0.01; }); whole('deflate');
+  });
+}
+
+for (const name of Object.keys(SHAPES)) {
+  test(`${name}: slices into closed pieces that stay apart and settle`, () => {
+    let shape = buildShape(name), body = new SoftBody(shape.lattice);
+    const whole = body.volume();
+    for (const n of [[1, 0, 0], [0, 0, 1]]) {
+      const cut = slice(shape, body, n, [0.04, 0, 0.04]);
+      assert(cut, 'plane through the middle must cut');
+      shape = cut.shape;
+      body = new SoftBody(shape.lattice);
+      body.x.set(cut.x); body.v.set(cut.v);
+      run(body, 1);
+    }
+    assert(shape.pieces.length >= 4, `${shape.pieces.length} pieces`);
+    assert(Math.abs(body.volume() / whole - 1) < 0.12, `volume ${body.volume() / whole}`);
+    // Pull on one piece: the others must not come along.
+    body.startGrab(...shape.pieces[0].lattice.position.subarray(0, 3), 0);
+    assert(body.grab.w.every((w, i) => !w || body.owner[i] === 0));
+    body.grab = null;
+    // No node may sit deep inside another piece.
+    body.findTouching();
+    let deepest = 0;
+    for (let t = 0; t < body.touching.length; t += 2) {
+      const [a, b] = [body.touching[t] * 3, body.touching[t + 1] * 3];
+      deepest = Math.max(deepest, [0, 1, 2].reduce((s, k) => s + (body.x[b + k] - body.x[a + k]) * body.normal[b + k], 0));
+    }
+    assert(deepest < 0.08, `overlap ${deepest}`);
+    run(body, 12);
+    assert(body.asleep, `still moving: ${Math.max(...body.v.map(Math.abs))}`);
+    assert.equal(slice(shape, body, [1, 0, 0], [50, 0, 0]), null);
   });
 }

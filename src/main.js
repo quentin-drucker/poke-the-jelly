@@ -2,7 +2,7 @@ import '@fontsource-variable/gabarito';
 import './style.css';
 import { Vector2, Vector3, Raycaster, Spherical } from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { buildShape } from './shapes.js';
+import { buildShape, slice } from './shapes.js';
 import { SoftBody, SUBSTEP } from './physics.js';
 import { JellyRenderer } from './renderer.js';
 import { createUI, readRecipe, say } from './ui.js';
@@ -36,16 +36,20 @@ controls.addEventListener('change', () => { dirty = true; });
 
 // ------------------------------------------------------------------ jelly
 function setShape(name) {
-  shape = buildShape(name);
+  adopt(buildShape(name));
+  puff = 0;
+  if (!calm) body.reset(1.1);
+}
+/** Switch the simulation and the picture over to another shape or set of pieces. */
+function adopt(next) {
+  shape = next;
   body = new SoftBody(shape.lattice);
   mesh = view.setSurface(shape.surface);
   raw = new Float32Array(mesh.normal.length);
   grabbing = null;
   test = null;
-  puff = 0;
   applyPhysics();
-  if (calm) return;
-  body.reset(1.1);
+  $('mend').hidden = shape.pieces.length < 2;
 }
 function applyPhysics() {
   body.stiffness = 45 * 20 ** recipe.firmness;
@@ -124,7 +128,8 @@ function hitJelly() {
 }
 function beginGrab(hit, id) {
   const r = shape.surface.position, at = hit.vertex * 3;
-  const base = new Vector3(...body.startGrab(r[at], r[at + 1], r[at + 2]));
+  const piece = body.owner[shape.skin.ids[shape.skin.start[hit.vertex]]];
+  const base = new Vector3(...body.startGrab(r[at], r[at + 1], r[at + 2], piece));
   const point = ray.ray.at(hit.dist, new Vector3());
   // Push partly along the finger, partly straight into the surface.
   const push = ray.ray.direction.clone().addScaledVector(hit.normal, -1).normalize();
@@ -146,6 +151,12 @@ addEventListener('pointerdown', (e) => {
   audio.unlock();
   if (e.target !== canvas) return;
   if (e.button > 0 || grabbing || !e.isPrimary) return;
+  if (slicing) {
+    controls.enabled = false;
+    canvas.setPointerCapture(e.pointerId);
+    cutFrom = { id: e.pointerId, x: e.clientX, y: e.clientY };
+    return;
+  }
   aim(e);
   const hit = hitJelly();
   controls.enabled = !hit;
@@ -160,7 +171,11 @@ addEventListener('pointerdown', (e) => {
   if (!touched) { touched = true; say('Drag the background to look around.', 5); }
 }, true);
 canvas.addEventListener('pointermove', (e) => {
-  if (grabbing?.id === e.pointerId) {
+  if (cutFrom?.id === e.pointerId) {
+    const line = $('blade').firstElementChild, ends = { x1: cutFrom.x, y1: cutFrom.y, x2: e.clientX, y2: e.clientY };
+    for (const k in ends) line.setAttribute(k, ends[k]);
+    $('blade').classList.add('on');
+  } else if (grabbing?.id === e.pointerId) {
     aim(e);
     const { origin, direction } = ray.ray;
     const t = grabbing.point.clone().sub(origin).dot(grabbing.facing) / direction.dot(grabbing.facing);
@@ -169,6 +184,14 @@ canvas.addEventListener('pointermove', (e) => {
 });
 let hover = null;
 for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) canvas.addEventListener(type, (e) => {
+  if (cutFrom?.id === e.pointerId) {
+    const from = cutFrom;
+    cutFrom = null;
+    controls.enabled = true;
+    $('blade').classList.remove('on');
+    if (type === 'pointerup' && Math.hypot(e.clientX - from.x, e.clientY - from.y) > 30) cutAlong(from, { x: e.clientX, y: e.clientY });
+    return;
+  }
   if (grabbing?.id !== e.pointerId) return;
   endGrab();
   controls.enabled = true;
@@ -186,6 +209,44 @@ addEventListener('keydown', (e) => {
 });
 addEventListener('keyup', (e) => { if (e.code === 'Space' && grabbing?.id === 'key') endGrab(); });
 addEventListener('blur', () => { if (grabbing?.id === 'key') endGrab(); });
+
+// ------------------------------------------------------------------ slicing
+let slicing = false, cutFrom = null, turns = 0;
+/** Cut along the plane through the eye and both ends of a line drawn on screen. */
+function cutAlong(from, to) {
+  aim({ clientX: from.x, clientY: from.y });
+  const n = ray.ray.direction.clone();
+  aim({ clientX: to.x, clientY: to.y });
+  n.cross(ray.ray.direction).normalize();
+  const dx = to.x - from.x, dy = to.y - from.y, p = new Vector3();
+  // Spare pieces the line did not get to.
+  cut(n, camera.position, (c) => {
+    p.fromArray(c).project(camera);
+    const t = (((p.x + 1) / 2 * innerWidth - from.x) * dx + ((1 - p.y) / 2 * innerHeight - from.y) * dy) / (dx * dx + dy * dy);
+    return t > -0.15 && t < 1.15;
+  });
+}
+function cut(n, o, reaches) {
+  endTest();
+  const { scale } = body, done = slice(shape, body, n.toArray(), o.toArray(), reaches);
+  if (!done) return say(shape.pieces.length > 12 ? 'That is as small as it gets. Mend it to start again.' : 'Draw the line right across the jelly.');
+  adopt(done.shape);
+  body.x.set(done.x); body.prev.set(done.x); body.v.set(done.v);
+  body.scale = scale;
+  body.updateCenter();
+  audio.cut();
+  navigator.vibrate?.(12);
+}
+$('slice').onclick = (e) => {
+  if (e.detail === 0) { // from the keyboard: cut through the middle, turning a little each time
+    const a = 0.5 + turns++ * 2.4;
+    return cut(new Vector3(Math.cos(a), 0, Math.sin(a)), new Vector3(...body.center));
+  }
+  slicing = !slicing;
+  $('slice').setAttribute('aria-pressed', slicing);
+  document.body.classList.toggle('slicing', slicing);
+  say(slicing ? 'Draw a line across the jelly to cut it.' : 'Press to poke, drag to stretch.');
+};
 
 const aimPoint = new Vector3();
 function moveGrab(dt) {
@@ -268,6 +329,19 @@ const TESTS = {
       audio.bloop(110 + 160 * puff, 190 + 330 * puff, 0.24, 0.16);
     },
   },
+  mend: {
+    length: 0.5,
+    start() { audio.bloop(120, 340, 0.5, 0.22); },
+    step(t, dt) {
+      const { x, v, rest } = body, k = 1 - Math.exp(-dt * 16);
+      for (let i = 0; i < x.length; i++) { x[i] += (rest[i] - x[i]) * k; v[i] = 0; }
+    },
+    end() {
+      adopt(buildShape(recipe.shape));
+      body.scale = 1.18; // the seams close with a little swell
+      audio.slap(0.25);
+    },
+  },
   spin: {
     length: 1.15,
     start() { body.friction = 0; audio.air(180, 900, 1.5, 0.12); },
@@ -285,7 +359,7 @@ const TESTS = {
     end() { body.twist = 0; },
   },
 };
-function endTest() { if (test) TESTS[test.name].end?.(); test = null; }
+function endTest() { const ended = test; test = null; if (ended) TESTS[ended.name].end?.(); }
 function startTest(name) {
   endTest();
   endGrab();
@@ -364,7 +438,7 @@ function frame(now) {
     if (test) {
       const kind = TESTS[test.name];
       test.t += dt;
-      if (test.t >= kind.length) endTest(); else kind.step(test.t);
+      if (test.t >= kind.length) endTest(); else kind.step(test.t, dt);
     }
     if (grabbing) moveGrab(dt);
     if (puff && (deflateAt -= dt) <= 0) { audio.air(1500, 240, 0.9, 0.2 * (puff / 0.52)); puff = 0; }

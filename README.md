@@ -12,6 +12,7 @@ A soft, see-through jelly you can poke, stretch, squash and drop, right in your 
 - **Drag the background** to look around, and scroll or pinch to zoom.
 - Run a physics test: **Drop**, **Squash**, **Shake**, **Twist** or **Spin**. Slow motion makes them better.
 - **Press** it under a slow steel ram until it oozes past the rim, then watch it spring back.
+- Turn on **Slice** and draw lines across the jelly to cut it into separate soft pieces. **Mend** fuses them back together.
 - Tap **Inflate** a few times to pump it up. Stop, and the air rushes out.
 - Change the flavor, shape, firmness, viscosity, clarity, gravity and setting. **Copy link** shares that exact jelly.
 - Keyboard: `Space` pokes from above, `H` hides the controls.
@@ -23,7 +24,8 @@ are simulated 600 times a second as a nearly incompressible neo-Hookean material
 dynamics (XPBD). Viscosity is friction between neighboring points, so it calms the wobble without slowing a fall.
 
 **Shapes** ([`src/shapes.js`](src/shapes.js)). Each shape is one distance function. It produces both the smooth
-mesh you see and the coarse lattice that is simulated. Moving-least-squares weights tie the two together.
+mesh you see and the coarse lattice that is simulated. Moving-least-squares weights tie the two together. Slicing
+splits that function along the blade, rebuilds both halves, and hands the motion over to them.
 
 **Rendering** ([`src/shaders.js`](src/shaders.js), [`src/renderer.js`](src/renderer.js)). Custom Three.js shaders:
 

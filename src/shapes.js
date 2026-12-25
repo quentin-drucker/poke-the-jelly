@@ -58,7 +58,7 @@ export const SHAPES = {
   },
 };
 
-const LO = [-1.5, -0.12, -1.5], HI = [1.5, 2.28, 1.5];
+const MIN = [-1.5, -0.12, -1.5], MAX = [1.5, 2.28, 1.5];
 
 function gradient(f, x, y, z, out) {
   const e = 1e-3;
@@ -81,7 +81,7 @@ function projectToSurface(f, p, i, steps) {
 }
 
 /** Surface nets: one vertex per cell that straddles the surface. */
-export function buildSurface(f, h = 0.044) {
+export function buildSurface(f, LO = MIN, HI = MAX, h = 0.044) {
   const n = LO.map((lo, k) => Math.ceil((HI[k] - lo) / h) + 1);
   const at = (i, j, k) => i + n[0] * (j + n[1] * k);
   const d = new Float32Array(n[0] * n[1] * n[2]);
@@ -153,14 +153,17 @@ function faceConnected(tets) {
   return best.map((i) => tets[i]);
 }
 
-/** Tet lattice whose outer nodes are pulled onto the surface, so contacts are accurate. */
-export function buildLattice(f, targetCells = 520) {
+/** Cell size that fills the shape with about 520 cells, so every shape costs the same. */
+function cellSize(f) {
   let inside = 0;
   const s = 0.08;
-  for (let x = LO[0]; x < HI[0]; x += s) for (let y = 0; y < HI[1]; y += s) for (let z = LO[2]; z < HI[2]; z += s)
+  for (let x = MIN[0]; x < MAX[0]; x += s) for (let y = 0; y < MAX[1]; y += s) for (let z = MIN[2]; z < MAX[2]; z += s)
     if (f(x, y, z) < 0) inside++;
-  const h = Math.cbrt((inside * s ** 3) / targetCells);
+  return Math.cbrt((inside * s ** 3) / 520);
+}
 
+/** Tet lattice whose outer nodes are pulled onto the surface, so contacts are accurate. */
+export function buildLattice(f, h = cellSize(f)) {
   const nx = 2 * Math.ceil(1.5 / h), ny = Math.ceil(2.4 / h), stride = nx + 1;
   const key = (i, j, k) => i + stride * (j + (ny + 1) * k);
   const ids = new Map(), nodes = [], used = [], cells = [];
@@ -244,12 +247,107 @@ export function bind(surface, nodes, h) {
   return { start: new Uint32Array(start), ids: new Uint16Array(ids), weights: new Float32Array(weights) };
 }
 
+/** One connected lump: its distance function, mesh, lattice, weights and bounding box. Null if too thin to simulate. */
+function buildPiece(f, lo, hi, h) {
+  const lattice = buildLattice(f, h);
+  if (lattice.tets.length < 4 * 12) return null;
+  const surface = buildSurface(f, lo, hi), box = [[9, 9, 9], [-9, -9, -9]];
+  surface.position.forEach((v, i) => { box[0][i % 3] = Math.min(box[0][i % 3], v); box[1][i % 3] = Math.max(box[1][i % 3], v); });
+  return { f, surface, lattice, skin: bind(surface.position, lattice.position, lattice.h), lo: box[0], hi: box[1] };
+}
+
+const concat = (Type, arrays) => {
+  const out = new Type(arrays.reduce((n, a) => n + a.length, 0));
+  let at = 0;
+  for (const a of arrays) { out.set(a, at); at += a.length; }
+  return out;
+};
+/** Lay several pieces end to end so one body and one mesh can hold them all. */
+function join(pieces) {
+  let node = 0, vert = 0, weight = 0;
+  const parts = pieces.map((p) => {
+    const part = {
+      tets: p.lattice.tets.map((i) => i + node), index: p.surface.index.map((i) => i + vert),
+      ids: p.skin.ids.map((i) => i + node), start: p.skin.start.subarray(0, -1).map((i) => i + weight),
+    };
+    p.firstNode = node; p.firstVertex = vert;
+    node += p.lattice.position.length / 3; vert += p.surface.position.length / 3; weight += p.skin.ids.length;
+    return part;
+  });
+  const owner = new Uint8Array(node);
+  pieces.forEach((p, i) => owner.fill(i, p.firstNode));
+  return {
+    pieces,
+    surface: { position: concat(Float32Array, pieces.map((p) => p.surface.position)), index: concat(Uint32Array, parts.map((p) => p.index)) },
+    lattice: { position: concat(Float64Array, pieces.map((p) => p.lattice.position)), tets: concat(Uint32Array, parts.map((p) => p.tets)), h: pieces[0].lattice.h, owner },
+    skin: { start: concat(Uint32Array, [...parts.map((p) => p.start), [weight]]), ids: concat(Uint16Array, parts.map((p) => p.ids)), weights: concat(Float32Array, pieces.map((p) => p.skin.weights)) },
+  };
+}
+
+const MAX_PIECES = 14;
+/**
+ * Cut every piece the plane n·(p - o) = 0 passes through. Returns the new shape with the motion of
+ * the old one carried over ({ shape, x, v }), or null if nothing was cut.
+ */
+export function slice(shape, body, n, o, reaches = () => true) {
+  const next = [];
+  let cuts = 0;
+  for (const [i, p] of shape.pieces.entries()) {
+    const plane = shape.pieces.length + cuts < MAX_PIECES && restPlane(p, body, n, o, reaches);
+    const halves = plane && [1, -1].map((side) => {
+      const f = (x, y, z) => smax(p.f(x, y, z), side * (plane[0] * x + plane[1] * y + plane[2] * z - plane[3]) + 0.008, 0.05);
+      const pad = 0.1;
+      return buildPiece(f, p.lo.map((v) => v - pad), p.hi.map((v) => v + pad), p.lattice.h);
+    });
+    if (halves && halves[0] && halves[1]) { cuts++; next.push(...halves.map((half, k) => ({ half, from: i, push: k ? 0.55 : -0.55 }))); }
+    else next.push({ half: p, from: i, push: 0 });
+  }
+  if (!cuts) return null;
+  const old = shape.pieces.map((p) => p.firstNode), out = { ...join(next.map((q) => q.half)), height: shape.height };
+  const x = new Float64Array(out.lattice.position.length), v = new Float64Array(x.length);
+  next.forEach(({ half, from, push }) => {
+    const p = shape.pieces[from], pos = half.lattice.position, at = half.firstNode * 3;
+    if (half === p) {
+      const a = old[from] * 3;
+      x.set(body.x.subarray(a, a + pos.length), at); v.set(body.v.subarray(a, a + pos.length), at);
+      return;
+    }
+    const w = bind(pos, p.lattice.position, p.lattice.h);
+    for (let i = 0; i < pos.length / 3; i++) for (let k = 0; k < 3; k++) {
+      let sx = 0, sv = 0;
+      for (let j = w.start[i]; j < w.start[i + 1]; j++) { const q = (w.ids[j] + old[from]) * 3 + k; sx += w.weights[j] * body.x[q]; sv += w.weights[j] * body.v[q]; }
+      x[at + i * 3 + k] = sx; v[at + i * 3 + k] = sv + push * n[k];
+    }
+  });
+  return { shape: out, x, v };
+}
+
+/** Express a world-space plane in a piece's undeformed space, using its best-fit affine motion. */
+function restPlane(p, body, n, o, reaches) {
+  const X = p.lattice.position, count = X.length / 3, a = p.firstNode * 3, c = [0, 0, 0], C = [0, 0, 0];
+  for (let i = 0; i < X.length; i++) { C[i % 3] += X[i] / count; c[i % 3] += body.x[a + i] / count; }
+  if (!reaches(c)) return null;
+  // Least squares fit of  n·(x - c) = m·(X - C)
+  const S = new Float64Array(9), b = [0, 0, 0];
+  for (let i = 0; i < X.length; i += 3) {
+    const d = [X[i] - C[0], X[i + 1] - C[1], X[i + 2] - C[2]];
+    const s = n[0] * (body.x[a + i] - c[0]) + n[1] * (body.x[a + i + 1] - c[1]) + n[2] * (body.x[a + i + 2] - c[2]);
+    for (let r = 0; r < 3; r++) { b[r] += d[r] * s; for (let q = 0; q < 3; q++) S[r * 3 + q] += d[r] * d[q]; }
+  }
+  const det3 = (m) => m[0] * (m[4] * m[8] - m[5] * m[7]) - m[1] * (m[3] * m[8] - m[5] * m[6]) + m[2] * (m[3] * m[7] - m[4] * m[6]);
+  const D = det3(S), m = [0, 1, 2].map((k) => det3(S.map((v, i) => (i % 3 === k ? b[(i / 3) | 0] : v))) / D);
+  const len = hypot(...m), offset = n[0] * (c[0] - o[0]) + n[1] * (c[1] - o[1]) + n[2] * (c[2] - o[2]);
+  const d = m[0] * C[0] + m[1] * C[1] + m[2] * C[2] - offset;
+  let above = 0;
+  for (let i = 0; i < X.length; i += 3) if (m[0] * X[i] + m[1] * X[i + 1] + m[2] * X[i + 2] > d) above++;
+  return above > count * 0.04 && above < count * 0.96 ? [m[0] / len, m[1] / len, m[2] / len, d / len] : null;
+}
+
 const cache = new Map();
 export function buildShape(name) {
   if (!cache.has(name)) {
-    const f = SHAPES[name];
-    const surface = buildSurface(f), lattice = buildLattice(f);
-    cache.set(name, { surface, lattice, skin: bind(surface.position, lattice.position, lattice.h) });
+    const piece = buildPiece(SHAPES[name]);
+    cache.set(name, { ...join([piece]), height: piece.hi[1] });
   }
   return cache.get(name);
 }

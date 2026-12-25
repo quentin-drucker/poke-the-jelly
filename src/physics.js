@@ -3,8 +3,8 @@
 export const SUBSTEP = 1 / 600;
 
 export class SoftBody {
-  /** @param {{position: Float64Array, tets: Uint32Array}} lattice */
-  constructor({ position, tets }) {
+  /** @param {{position: Float64Array, tets: Uint32Array, h: number, owner: Uint8Array}} lattice owner: which piece each node is in */
+  constructor({ position, tets, h, owner }) {
     this.rest = position;
     this.tets = tets;
     this.n = position.length / 3;
@@ -28,6 +28,10 @@ export class SoftBody {
     this.grab = null; // { w, sumSq, target: [x, y, z] }
     this.impact = 0; // speed of the last landing, until the app reads it
     this.airTime = 0;
+    this.h = h;
+    this.owner = owner;
+    this.touching = []; // pairs of nodes where two sliced pieces meet
+    this.sinceSearch = 0;
     this.quiet = 0;
     this.grounded = false;
 
@@ -61,6 +65,62 @@ export class SoftBody {
     for (const k of edges) { this.edges[e++] = k >>> 16; this.edges[e++] = k & 65535; }
     this.center = [0, 0, 0];
     this.updateCenter();
+    this.findSkin();
+  }
+
+  /** Outer triangles, needed only so that sliced pieces can push on each other. */
+  findSkin() {
+    this.skin = [];
+    if (!this.owner?.at(-1)) return;
+    const faces = new Map(), { tets: t } = this;
+    for (let e = 0; e < t.length; e += 4) {
+      const [a, b, c, d] = t.subarray(e, e + 4);
+      for (const f of [[a, c, b], [a, b, d], [a, d, c], [b, c, d]]) {
+        const key = [...f].sort((p, q) => p - q).join();
+        if (!faces.delete(key)) faces.set(key, f);
+      }
+    }
+    this.skin = [...faces.values()];
+    this.skinNodes = [...new Set(this.skin.flat())];
+    this.normal = new Float64Array(this.x.length);
+  }
+
+  /** Pair each outer node with the closest outer node of another piece. */
+  findTouching() {
+    const { x, normal: m, owner, skinNodes } = this, reach = (this.h * this.scale * 1.15) ** 2;
+    m.fill(0);
+    for (const [i, j, k] of this.skin) {
+      const a = i * 3, b = j * 3, c = k * 3;
+      const ux = x[b] - x[a], uy = x[b + 1] - x[a + 1], uz = x[b + 2] - x[a + 2];
+      const vx = x[c] - x[a], vy = x[c + 1] - x[a + 1], vz = x[c + 2] - x[a + 2];
+      const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+      for (const o of [a, b, c]) { m[o] += nx; m[o + 1] += ny; m[o + 2] += nz; }
+    }
+    for (const i of skinNodes) { const o = i * 3, l = Math.hypot(m[o], m[o + 1], m[o + 2]) || 1; m[o] /= l; m[o + 1] /= l; m[o + 2] /= l; }
+    this.touching.length = 0;
+    for (const i of skinNodes) {
+      let best = reach, mate = -1;
+      const a = i * 3;
+      for (const j of skinNodes) {
+        if (owner[i] === owner[j]) continue;
+        const b = j * 3, dx = x[a] - x[b], dy = x[a + 1] - x[b + 1], dz = x[a + 2] - x[b + 2], d = dx * dx + dy * dy + dz * dz;
+        if (d < best && m[a] * m[b] + m[a + 1] * m[b + 1] + m[a + 2] * m[b + 2] < 0) { best = d; mate = j; }
+      }
+      if (mate >= 0) this.touching.push(i, mate);
+    }
+  }
+
+  solveTouching() {
+    if (!this.skin.length) return;
+    if (this.sinceSearch-- <= 0) { this.findTouching(); this.sinceSearch = 9; }
+    const { x, normal: m, invMass, touching } = this;
+    for (let t = 0; t < touching.length; t += 2) {
+      const i = touching[t], j = touching[t + 1], a = i * 3, b = j * 3;
+      const depth = (x[b] - x[a]) * m[b] + (x[b + 1] - x[a + 1]) * m[b + 1] + (x[b + 2] - x[a + 2]) * m[b + 2];
+      if (depth <= 0) continue;
+      const s = (0.5 * depth) / (invMass[i] + invMass[j]), p = s * invMass[i], r = s * invMass[j];
+      for (let k = 0; k < 3; k++) { x[a + k] += m[b + k] * p; x[b + k] -= m[b + k] * r; }
+    }
   }
 
   updateCenter() {
@@ -98,10 +158,11 @@ export class SoftBody {
   get asleep() { return this.quiet > 300; }
 
   /** Hold a soft patch of jelly around a rest-space point. */
-  startGrab(px, py, pz, radius = 0.36) {
+  startGrab(px, py, pz, piece = 0, radius = 0.36) {
     const w = new Float64Array(this.n);
     let sum = 0;
     for (let i = 0; i < this.n; i++) {
+      if (this.owner[i] !== piece) continue;
       const dx = this.rest[i * 3] - px, dy = this.rest[i * 3 + 1] - py, dz = this.rest[i * 3 + 2] - pz;
       const g = Math.exp(-(dx * dx + dy * dy + dz * dz) / (radius * radius));
       if (g > 0.02) sum += w[i] = g;
@@ -141,6 +202,7 @@ export class SoftBody {
     }
     this.solveElastic(h);
     this.solveGrab();
+    this.solveTouching();
     this.solveContacts(h);
 
     let fastest = 0;
