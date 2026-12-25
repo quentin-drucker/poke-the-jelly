@@ -4,6 +4,10 @@ A soft, see-through jelly you can poke, stretch, squash and drop, right in your 
 
 **[Play with it](https://quentin-drucker.github.io/poke-the-jelly/)**
 
+https://github.com/user-attachments/assets/3ef6f8af-ea50-449b-917a-ce215948ff1f
+
+The trailer is filmed from the real thing, with sound. [Watch it in full HD](https://quentin-drucker.github.io/poke-the-jelly/trailer.mp4).
+
 ![A strawberry jelly being pulled off a marble counter](public/preview.jpg)
 
 ## Things to try
